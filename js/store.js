@@ -454,13 +454,60 @@ function allStops() {
   return out;
 }
 
+/* ---------- 口袋收藏 ----------
+   看到想去的店、但還不知道哪時候會去 —— 先存進這裡。
+   它骨子裡是一趟「不會出現在旅程列表上」的旅程，
+   這樣文字解析、地址、照片、同步、排進旅程…全部沿用現成的，不用另寫一套。 */
+const POCKET_TRIP_ID = '__pocket__';
+const POCKET_DAY_ID = '__pocket__-d';
+
+const isPocketTrip = t => !!t && t.id === POCKET_TRIP_ID;
+
+/** 旅程列表、選單看得到的那些（收藏不算一趟旅程） */
+function visibleTrips() {
+  return DB.trips.filter(t => !isPocketTrip(t));
+}
+
+/** 需要時才建，沒存過東西就不會有這一趟 */
+function ensurePocketTrip() {
+  let trip = getTrip(POCKET_TRIP_ID);
+  if (!trip) {
+    trip = {
+      id: POCKET_TRIP_ID, name: '口袋收藏', emoji: '🔖', color: '#5B7C6E',
+      dateStart: '', dateEnd: '', note: '', stay: null,
+      days: [{ id: POCKET_DAY_ID, date: '', title: '', stops: [] }]
+    };
+    DB.trips.push(trip);
+  }
+  if (!trip.days.length) trip.days.push({ id: POCKET_DAY_ID, date: '', title: '', stops: [] });
+  return trip;
+}
+
+/** 存一筆進口袋收藏。新存的放最上面 —— 剛看到的通常最想去 */
+function pocketSave(stopData) {
+  const trip = ensurePocketTrip();
+  const stop = Object.assign({
+    id: uid(), time: '待定', name: '', note: '', type: 'sight',
+    mapQuery: '', link: '', booked: false, alt: false, done: false, tags: []
+  }, stopData, { savedAt: new Date().toISOString() });
+  if (!stop.id) stop.id = uid();
+  trip.days[0].stops.unshift(stop);
+  saveDB();
+  return stop;
+}
+
 /**
  * 口袋清單：沒打勾（＝沒去成）的行程。
  * 預設只收已經結束的旅程，那才是真的「這次沒去到」；
  * includeActive 打開的話，還沒出發的也一起看。
  */
 function collectPocket(includeActive) {
-  return allStops().filter(r => !r.stop.done && !r.stop.pocketHide && (includeActive || r.over));
+  // 收藏進來的本來就沒有日期，不受「旅程結束了沒」影響，一律顯示；
+  // 而且排在最前面 —— 那是自己主動存的，比「上次沒去成」更想去。
+  const rows = allStops().filter(r =>
+    !r.stop.done && !r.stop.pocketHide &&
+    (isPocketTrip(r.trip) || includeActive || r.over));
+  return rows.sort((a, b) => (isPocketTrip(b.trip) ? 1 : 0) - (isPocketTrip(a.trip) ? 1 : 0));
 }
 
 /* ---------- 旅程盤點 ----------
@@ -514,12 +561,69 @@ function wrapTrip(tripId, doneIds) {
 }
 
 /** 搜尋比對：店名、備註、地址、旅程名稱都找。臺／台 視為同一個字 */
-function matchStop(row, keyword) {
-  const k = String(keyword || '').trim().toLowerCase().replace(/臺/g, '台');
-  if (!k) return true;
-  const hay = `${row.stop.name} ${row.stop.note} ${row.stop.mapQuery} ${row.trip.name}`
+/* 同一件事的不同說法。打「咖啡」也要找得到寫成 cafe、珈琲 的那幾家。
+   只往外擴，不會縮小範圍 —— 寧可多找到幾筆，也不要明明有卻找不到。 */
+const SEARCH_ALIAS = [
+  ['咖啡', 'cafe', 'café', 'coffee', '珈琲', '喫茶', 'kissa', 'kopitiam'],
+  ['甜點', '點心', 'dessert', 'sweets', '下午茶'],
+  ['麵包', '烘焙', 'bakery', 'boulangerie', '吐司', '可頌'],
+  ['燒肉', '烤肉', 'yakiniku', '炭火'],
+  ['拉麵', 'ramen'],
+  ['壽司', 'sushi'],
+  ['居酒屋', 'izakaya', '串燒'],
+  ['火鍋', '鍋物', '涮涮鍋'],
+  ['早午餐', 'brunch'],
+  ['書店', '書局', 'book', 'zine'],
+  ['選物', '雜貨', 'select', 'store'],
+  ['展覽', '展', 'exhibition', '美術館', '藝廊', 'gallery'],
+  ['酒吧', 'bar', '調酒', 'cocktail'],
+  ['住宿', '飯店', '旅館', '民宿', 'hotel', 'hostel'],
+  ['冰', '冰淇淋', 'gelato', '霜淇淋', '刨冰']
+];
+
+/** 這個關鍵字還能算成哪些字 */
+function searchAliases(k) {
+  const out = [k];
+  SEARCH_ALIAS.forEach(group => {
+    if (group.some(w => w === k || k.includes(w))) out.push(...group);
+  });
+  return out;
+}
+
+/** 一筆行程可以被哪些字找到 */
+function stopHaystack(row) {
+  const typeName = (typeof TYPE_NAMES === 'object' && TYPE_NAMES[row.stop.type]) || '';
+  const tags = Array.isArray(row.stop.tags) ? row.stop.tags.join(' ') : '';
+  return `${row.stop.name} ${tags} ${row.stop.note} ${row.stop.mapQuery} ${typeName} ${row.trip.name}`
     .toLowerCase().replace(/臺/g, '台');
-  return hay.includes(k);
+}
+
+/**
+ * 關鍵字比對。
+ * 空格可以隔開好幾個字，要「每個都中」才算 —— 「台南 咖啡」就只會留下台南的咖啡店。
+ * 每個字各自再展開同義詞（咖啡＝cafe＝珈琲），而且店的「類型」也算進去，
+ * 所以打「咖啡」連店名裡沒有咖啡兩個字的咖啡廳都找得到。
+ */
+function matchStop(row, keyword) {
+  const words = String(keyword || '').trim().toLowerCase().replace(/臺/g, '台')
+    .split(/[\s,，、]+/).filter(Boolean);
+  if (!words.length) return true;
+  const hay = stopHaystack(row);
+  return words.every(k => searchAliases(k).some(a => hay.includes(a)));
+}
+
+/** 這一頁出現過的標籤，照用到的次數排（給搜尋頁當快捷鍵） */
+function collectTags(rows) {
+  const counts = {};
+  rows.forEach(r => (Array.isArray(r.stop.tags) ? r.stop.tags : [])
+    .forEach(t => { counts[t] = (counts[t] || 0) + 1; }));
+  return Object.keys(counts).sort((a, b) => counts[b] - counts[a] || a.localeCompare(b));
+}
+
+/** 「燒肉, 咖啡 #下次一定」→ ['燒肉','咖啡','下次一定'] */
+function parseTags(text) {
+  return String(text || '').split(/[\s,，、#＃]+/).map(t => t.trim())
+    .filter(Boolean).filter((t, i, arr) => arr.indexOf(t) === i).slice(0, 12);
 }
 
 /**

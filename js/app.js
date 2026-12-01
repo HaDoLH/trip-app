@@ -21,7 +21,7 @@ const TIME_QUICK = ['待定', '上午', '中午', '下午', '傍晚', '晚上'];
 const TRIP_EMOJIS = ['✈️', '🏮', '🗼', '🏝', '⛰', '🍜', '🎡', '🚅', '🌸', '🏖', '🗿', '🏛', '🚗', '🎪', '🍁', '❄️'];
 const TRIP_COLORS = ['#C05020', '#D48A17', '#1D9E75', '#2E7D82', '#3A5F8F', '#6B5490', '#B5647A', '#6E6A60'];
 // 版本號：跟 sw.js 的 CACHE_NAME 一起改，設定頁看得到，方便確認手機有沒有更新到
-const APP_VERSION = 'v26';
+const APP_VERSION = 'v27';
 
 /** 把使用者輸入的字變成安全的 HTML（避免店名裡的 < > 把版面弄壞） */
 const esc = s => String(s == null ? '' : s)
@@ -144,7 +144,7 @@ function toast(msg) {
    ============================================================ */
 function renderTrips() {
   const box = $('#tripList');
-  const trips = DB.trips;
+  const trips = visibleTrips();   // 口袋收藏不是一趟旅程，不列在這裡
 
   const cards = trips.map(trip => {
     const stopCount = trip.days.reduce((sum, d) => sum + d.stops.length, 0);
@@ -815,6 +815,17 @@ function renderFind() {
         `<button type="button" class="rg" data-rg="${esc(r)}" aria-pressed="${f.region === r}">${esc(r)} ${counts[r]}</button>`))
       .join('');
 
+  // 標籤快捷鍵：點一下就等於在搜尋框打那個字
+  const tags = collectTags(pool);
+  const tagBox = $('#findTags');
+  tagBox.innerHTML = tags.slice(0, 14).map(t =>
+    `<button type="button" class="tag-chip" data-tag="${esc(t)}"
+             aria-pressed="${f.q.trim() === t}">${esc(t)}</button>`).join('');
+  tagBox.hidden = !tags.length;
+
+  const addBtn = $('#btnPocketAdd');
+  if (addBtn) addBtn.hidden = f.mode !== 'pocket';
+
   const rows = findRows();
   const box = $('#findList');
 
@@ -822,7 +833,7 @@ function renderFind() {
     box.innerHTML = `<div class="empty">${f.q
       ? '找不到符合的行程。<br>換個關鍵字試試，店名、地址、備註都找得到。'
       : (f.mode === 'pocket'
-        ? '目前沒有「沒去成」的行程。<br><br>行程上按左邊的 <strong>✓</strong> 打勾表示去過了，<br>旅程結束後沒打勾的就會出現在這裡。'
+        ? '口袋清單是空的。<br><br>看到想去的店，按上面的 <strong>＋ 存一家店</strong> 貼進來，<br>之後排行程時再從這裡撈。<br><br>旅程結束後沒打勾的，也會自動出現在這裡。'
         : '還沒有任何行程。')}</div>`;
     return;
   }
@@ -842,6 +853,8 @@ function renderFind() {
               ${r.stop.booked ? '<span class="pill pill-booked">已訂位</span>' : ''}</span>
             ${findMeta(r, f.mode)}
             ${r.stop.note ? `<span class="fi-note">${esc(r.stop.note)}</span>` : ''}
+            ${(r.stop.tags && r.stop.tags.length) ? `<span class="fi-tags">${
+              r.stop.tags.map(t => `<span class="tag-chip">${esc(t)}</span>`).join('')}</span>` : ''}
           </button>
           <button class="fi-add" data-pocket="${r.trip.id}|${r.day.id}|${r.stop.id}"
                   title="排進另一趟旅程">＋</button>
@@ -854,8 +867,63 @@ function renderFind() {
       </div>` : '');
 }
 
+/**
+ * 存一家店進口袋收藏。
+ * 用的是跟「新增行程」同一套文字解析 —— 從 IG 整段複製過來，
+ * 店名、地址、營業時間會自己拆好，不用一欄一欄填。
+ */
+function openPocketAdd() {
+  openSheet(`
+    <h2>存一家店</h2>
+    <p>從 IG、Google 地圖、朋友的訊息整段複製過來都可以，一次貼好幾家也行（中間空一行）。</p>
+    <div class="field"><label>貼上文字</label>
+      <textarea id="pkText" class="tall" rows="6"
+        placeholder="例：&#10;潮汐 hái-tiâu&#10;台南市東區德東街16巷2號&#10;11:00-20:00 週二公休&#10;@haitiau_"></textarea></div>
+    <div class="field"><label>標籤（選填）</label>
+      <input type="text" id="pkTags" placeholder="燒肉 咖啡 下次一定">
+      <p class="note">用空格分開，整批都會加上。之後在搜尋框打那個字就找得到</p></div>
+    <div class="sheet-actions">
+      <button class="btn btn-secondary" data-close>取消</button>
+      <button class="btn btn-primary" id="pkSave">存進口袋</button>
+    </div>
+  `, root => {
+    root.querySelector('[data-close]').onclick = closeSheet;
+    const box = root.querySelector('#pkText');
+    setTimeout(() => box.focus(), 50);
+
+    root.querySelector('#pkSave').onclick = () => {
+      const text = box.value.trim();
+      if (!text) { toast('先貼上文字'); return; }
+      const tags = parseTags(root.querySelector('#pkTags').value);
+      const stops = parseText(text, '');
+      if (!stops.length) {
+        toast('這段看不出來有店名，試著把店名和地址一起貼');
+        return;
+      }
+      stops.forEach(item => pocketSave({
+        name: item.name, note: item.note, type: item.type,
+        mapQuery: item.mapQuery, link: item.link || '', tags
+      }));
+      closeSheet();
+      view.find = Object.assign({}, view.find, { mode: 'pocket', q: '' });
+      const input = $('#findInput');
+      if (input) input.value = '';
+      paintFindMode();
+      renderFind();
+      toast(stops.length > 1 ? `已存 ${stops.length} 家` : `已存「${stops[0].name}」`);
+    };
+  });
+}
+
 /** 從搜尋結果跳到那一筆行程所在的那一天，並讓它閃一下 */
 function jumpToStop(tripId, dayId, stopId) {
+  // 收藏的沒有「哪一天」可以跳，直接打開編輯視窗
+  if (tripId === POCKET_TRIP_ID) {
+    const day = getDay(getTrip(tripId), dayId);
+    const stop = day ? day.stops.find(x => x.id === stopId) : null;
+    if (stop) openStopForm({ mode: 'db', stop, dayId, tripId });
+    return;
+  }
   view.tripId = tripId;
   DB.activeTripId = tripId;
   saveDB();
@@ -881,7 +949,7 @@ function openPocketPicker(srcTripId, srcDayId, stopId) {
   if (!stop) return;
   /* 排序：還沒出發的旅程排前面（那才是你想排進去的），同組再依出發日。
      預設選「不是它自己那一趟」的第一個 —— 會用這個功能就是要換一趟。 */
-  const others = DB.trips.slice().sort((a, b) => {
+  const others = visibleTrips().slice().sort((a, b) => {
     const oa = tripIsOver(a) ? 1 : 0, ob = tripIsOver(b) ? 1 : 0;
     return oa - ob || String(a.dateStart).localeCompare(String(b.dateStart));
   });
@@ -1072,8 +1140,10 @@ function openTripForm(tripId) {
 /* ---------- 景點表單 ----------
    mode: 'db'（直接改資料）或 'pending'（改確認卡裡還沒寫進去的那筆） */
 function openStopForm(opts) {
-  const { mode, stop, dayId, index } = opts;
-  const trip = currentTrip();
+  const { mode, stop, dayId, index, tripId } = opts;
+  const editTripId = tripId || view.tripId;
+  const isPocket = editTripId === POCKET_TRIP_ID;
+  const trip = getTrip(editTripId) || currentTrip();
   const isNew = !stop;
   const s = stop || { time: '', name: '', note: '', mapQuery: '', type: 'food', booked: false, alt: false };
 
@@ -1085,7 +1155,7 @@ function openStopForm(opts) {
     <div class="row">
       <div class="field"><label>時間</label>
         <input type="time" id="sTime" value="${clockValue(s.time)}" step="300"></div>
-      ${mode === 'db' ? `<div class="field"><label>哪一天</label><select id="sDay">
+      ${(mode === 'db' && !isPocket) ? `<div class="field"><label>哪一天</label><select id="sDay">
         ${trip.days.map((d, i) => `<option value="${d.id}" ${d.id === dayId ? 'selected' : ''}>Day ${i + 1}　${esc(formatDateLabel(d.date))}</option>`).join('')}
       </select></div>` : ''}
     </div>
@@ -1101,6 +1171,10 @@ function openStopForm(opts) {
     <div class="field"><label>備註</label>
       <textarea id="sNote" class="tall" placeholder="一行一項：&#10;營業時間&#10;電話&#10;IG 帳號">${esc(noteToLines(s.note))}</textarea>
       <p class="note">一行一項，存檔時會自動串好</p></div>
+    <div class="field"><label>標籤</label>
+      <input type="text" id="sTags" value="${esc((s.tags || []).join(' '))}"
+             placeholder="燒肉 咖啡 下次一定">
+      <p class="note">用空格分開。打什麼都可以，之後在搜尋框打那個字就找得到</p></div>
     <div class="field"><label>Google Maps 搜尋詞</label>
       <input type="text" id="sMap" value="${esc(s.mapQuery)}" placeholder="地址 + 店名，找得最準">
       <button type="button" class="link-btn" id="sMapSync">↻ 用上面的名稱重算</button>
@@ -1207,7 +1281,8 @@ function openStopForm(opts) {
         link: root.querySelector('#sLink').value.trim(),
         type: root.querySelector('#sType').value,
         booked: root.querySelector('#sBooked').checked,
-        alt: root.querySelector('#sAlt').checked
+        alt: root.querySelector('#sAlt').checked,
+        tags: parseTags(root.querySelector('#sTags').value)
       };
       data.photos = photoIds;
       const doneBox = root.querySelector('#sDone');
@@ -1229,24 +1304,24 @@ function openStopForm(opts) {
 
       const targetDay = root.querySelector('#sDay') ? root.querySelector('#sDay').value : dayId;
       if (isNew) {
-        addStop(view.tripId, targetDay, data);
+        addStop(editTripId, targetDay, data);
         view.dayId = targetDay;
         toast('已新增');
       } else {
-        const res = updateStop(view.tripId, dayId, stop.id, data, targetDay);
+        const res = updateStop(editTripId, dayId, stop.id, data, targetDay);
         if (res && res.moved) view.dayId = targetDay;
         toast('已更新');
       }
       closeSheet();
-      renderPlan();
+      if (isPocket) renderFind(); else renderPlan();
     };
 
     const del = root.querySelector('#sDelete');
     if (del) del.onclick = () => {
       if (!confirm(`確定要刪除「${s.name}」？`)) return;
-      deleteStop(view.tripId, dayId, stop.id);
+      deleteStop(editTripId, dayId, stop.id);
       closeSheet();
-      renderPlan();
+      if (isPocket) renderFind(); else renderPlan();
       toast('已刪除');
     };
   });
@@ -1352,7 +1427,7 @@ function openMenu() {
     bindPick(root, '#themePick', 'data-t', v => { setTheme(v); });
     renderSyncBox();
 
-    const zineTrip = () => currentTrip() || DB.trips[0];
+    const zineTrip = () => currentTrip() || visibleTrips()[0];
     root.querySelector('#btnZineView').onclick = () => {
       const t = zineTrip();
       if (!t) { toast('還沒有任何旅程'); return; }
@@ -1460,7 +1535,7 @@ JSON 之外再用幾句話說明你為什麼這樣排，還有哪些地方要我
 
 /** 這趟的資料 + 提示詞，一起複製 */
 async function copyPlanPrompt() {
-  const trip = currentTrip() || DB.trips[0];
+  const trip = currentTrip() || visibleTrips()[0];
   if (!trip) { toast('還沒有任何旅程'); return; }
   const text = PLAN_PROMPT + '\n\n' + JSON.stringify({ type: 'trip', trip }, null, 1);
   try {
@@ -1942,13 +2017,27 @@ $('#findInput').addEventListener('input', e => {
   clearTimeout(findTimer);
   findTimer = setTimeout(renderFind, 160);
 });
+function paintFindMode() {
+  $('#findMode').querySelectorAll('button').forEach(x =>
+    x.setAttribute('aria-pressed', String(x.getAttribute('data-m') === view.find.mode)));
+}
 $('#findMode').addEventListener('click', e => {
   const b = e.target.closest('[data-m]');
   if (!b) return;
   view.find.mode = b.getAttribute('data-m');
   view.find.region = '全部';
-  $('#findMode').querySelectorAll('button').forEach(x =>
-    x.setAttribute('aria-pressed', String(x === b)));
+  paintFindMode();
+  renderFind();
+});
+$('#btnPocketAdd').onclick = openPocketAdd;
+// 點標籤 = 在搜尋框打那個字；點已經亮著的那顆就取消
+$('#findTags').addEventListener('click', e => {
+  const b = e.target.closest('[data-tag]');
+  if (!b) return;
+  const tag = b.getAttribute('data-tag');
+  view.find.q = view.find.q.trim() === tag ? '' : tag;
+  view.find.region = '全部';
+  $('#findInput').value = view.find.q;
   renderFind();
 });
 $('#findRegions').addEventListener('click', e => {

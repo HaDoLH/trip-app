@@ -44,12 +44,14 @@
   <!-- ④ 搜尋 ＋ 口袋清單（跨所有旅程） -->
   <main class="screen" id="scFind" hidden>
     <div class="find-head">
-      <input type="search" id="findInput" placeholder="搜尋店名、地址、備註…" autocomplete="off" enterkeyhint="search">
+      <input type="search" id="findInput" placeholder="搜尋店名、地址、備註、標籤…" autocomplete="off" enterkeyhint="search">
       <div class="seg-find" id="findMode">
         <button type="button" data-m="pocket" aria-pressed="true">口袋清單</button>
         <button type="button" data-m="all" aria-pressed="false">全部行程</button>
       </div>
+      <button type="button" class="pocket-add" id="btnPocketAdd">＋ 存一家店</button>
       <div class="find-regions" id="findRegions"></div>
+      <div class="find-tags" id="findTags" hidden></div>
     </div>
     <div id="findList"></div>
   </main>
