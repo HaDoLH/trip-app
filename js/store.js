@@ -664,6 +664,17 @@ function copyStopToTrip(srcTripId, srcDayId, stopId, dstTripId, dstDayId) {
   return added;
 }
 
+/** 把剛剛「排進旅程」那一下收回來：刪掉複製過去的那筆，原本的放回口袋清單 */
+function undoCopyToTrip(srcTripId, srcDayId, stopId, dstTripId, dstDayId, newStopId) {
+  const dst = getDay(getTrip(dstTripId), dstDayId);
+  if (dst) dst.stops = dst.stops.filter(s => s.id !== newStopId);
+  const src = getDay(getTrip(srcTripId), srcDayId);
+  const stop = src ? src.stops.find(s => s.id === stopId) : null;
+  if (stop) stop.pocketHide = false;
+  saveDB();
+  return !!stop;
+}
+
 /* ---------- 匯出 / 匯入 ----------
    資料只存在這一台裝置的瀏覽器裡，清除瀏覽資料或換手機就沒了。
    匯出是唯一的備份手段，也是「Claude 幫我辨識截圖」的資料入口。 */

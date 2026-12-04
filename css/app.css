@@ -524,6 +524,13 @@ body.dragging-now *{cursor:grabbing !important}
   max-width:88%; text-align:center;
 }
 .toast.show{opacity:1; transform:translateX(-50%) translateY(0)}
+/* 附了「復原」的提示要點得到，所以這時才打開滑鼠／觸控事件 */
+.toast.has-undo{pointer-events:auto; padding-right:8px}
+.toast-undo{
+  font:inherit; font-size:13px; font-weight:600; margin-left:6px;
+  padding:5px 12px; border-radius:999px; cursor:pointer;
+  border:none; background:var(--ground); color:var(--ink);
+}
 
 /* ===========================================================
    完成打勾（行程列左側）

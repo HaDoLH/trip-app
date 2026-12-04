@@ -21,7 +21,7 @@ const TIME_QUICK = ['待定', '上午', '中午', '下午', '傍晚', '晚上'];
 const TRIP_EMOJIS = ['✈️', '🏮', '🗼', '🏝', '⛰', '🍜', '🎡', '🚅', '🌸', '🏖', '🗿', '🏛', '🚗', '🎪', '🍁', '❄️'];
 const TRIP_COLORS = ['#C05020', '#D48A17', '#1D9E75', '#2E7D82', '#3A5F8F', '#6B5490', '#B5647A', '#6E6A60'];
 // 版本號：跟 sw.js 的 CACHE_NAME 一起改，設定頁看得到，方便確認手機有沒有更新到
-const APP_VERSION = 'v29';
+const APP_VERSION = 'v30';
 
 /** 把使用者輸入的字變成安全的 HTML（避免店名裡的 < > 把版面弄壞） */
 const esc = s => String(s == null ? '' : s)
@@ -136,9 +136,33 @@ let toastTimer = null;
 function toast(msg) {
   const el = $('#toast');
   el.textContent = msg;
-  el.classList.add('show');
+  el.className = 'toast show';
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => el.classList.remove('show'), 2200);
+}
+
+/**
+ * 會把東西從畫面上收走的動作（打勾、排進旅程），
+ * 用這個提示：旁邊附一顆「復原」，點了就還原。
+ * 停留久一點（6 秒），手滑了才來得及反應。
+ */
+function toastUndo(msg, onUndo) {
+  const el = $('#toast');
+  el.className = 'toast show has-undo';
+  el.textContent = '';
+  el.append(msg + ' ');
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'toast-undo';
+  btn.textContent = '復原';
+  btn.onclick = () => {
+    clearTimeout(toastTimer);
+    el.className = 'toast';
+    onUndo();
+  };
+  el.appendChild(btn);
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove('show'), 6000);
 }
 
 /* ============================================================
@@ -1046,10 +1070,17 @@ function openPocketPicker(srcTripId, srcDayId, stopId) {
     tripSel.onchange = fillDays;
     root.querySelector('[data-close]').onclick = closeSheet;
     root.querySelector('#pkGo').onclick = () => {
-      copyStopToTrip(srcTripId, srcDayId, stopId, tripSel.value, daySel.value);
+      const dstTripId = tripSel.value, dstDayId = daySel.value;
+      const added = copyStopToTrip(srcTripId, srcDayId, stopId, dstTripId, dstDayId);
       closeSheet();
       renderFind(); renderTrips();
-      toast(`已排進「${getTrip(tripSel.value).name}」`);
+      if (!added) { toast('排不進去，再試一次'); return; }
+      toastUndo(`已排進「${getTrip(dstTripId).name}」`, () => {
+        undoCopyToTrip(srcTripId, srcDayId, stopId, dstTripId, dstDayId, added.id);
+        renderFind(); renderTrips();
+        if (view.tripId === dstTripId) renderPlan();
+        toast('已復原，放回清單了');
+      });
     };
   });
 }
@@ -2120,7 +2151,16 @@ $('#findList').addEventListener('click', e => {
     const on = toggleDone(tid, did, sid);
     renderFind();
     if (view.tripId === tid) renderPlan();
-    toast(on ? '標記成去過了，從清單收起來' : '取消完成');
+    if (on) {
+      toastUndo('標記成去過了，從清單收起來', () => {
+        toggleDone(tid, did, sid);
+        renderFind();
+        if (view.tripId === tid) renderPlan();
+        toast('已復原，放回清單了');
+      });
+    } else {
+      toast('取消完成');
+    }
     return;
   }
   const jump = e.target.closest('[data-jump]');
