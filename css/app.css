@@ -583,7 +583,20 @@ body.dragging-now *{cursor:grabbing !important}
   color:var(--ink-2); display:flex; align-items:baseline; gap:8px;
 }
 .find-region span{font-weight:400; color:var(--ink-3); font-size:11px}
-.find-item{display:flex; background:var(--surface); border-top:1px solid var(--line)}
+.find-item{display:flex; flex-direction:column; background:var(--surface); border-top:1px solid var(--line)}
+.fi-row{display:flex; align-items:stretch}
+
+/* 一列底下的動作：人已經在那個城市、臨時想去的時候用得到 */
+.fi-acts{display:flex; gap:6px; flex-wrap:wrap; padding:0 14px 10px 14px}
+.fi-act{
+  font:inherit; font-size:11.5px; line-height:1; padding:7px 10px; border-radius:8px;
+  border:1px solid var(--line); background:var(--surface-2); color:var(--ink-2);
+  text-decoration:none; cursor:pointer; white-space:nowrap;
+}
+.fi-act:hover{color:var(--accent); border-color:var(--accent)}
+.fi-act.go{color:var(--ok); border-color:var(--ok)}
+.find-maplink{padding:10px 14px; border-top:1px solid var(--line); background:var(--surface-2)}
+.find-maplink a{font-size:12.5px; color:var(--accent); text-decoration:none}
 .fi-main{
   flex:1; min-width:0; text-align:left; border:none; background:transparent;
   font:inherit; color:inherit; cursor:pointer; padding:11px 8px 11px 14px;

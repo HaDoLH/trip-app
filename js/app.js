@@ -21,7 +21,7 @@ const TIME_QUICK = ['待定', '上午', '中午', '下午', '傍晚', '晚上'];
 const TRIP_EMOJIS = ['✈️', '🏮', '🗼', '🏝', '⛰', '🍜', '🎡', '🚅', '🌸', '🏖', '🗿', '🏛', '🚗', '🎪', '🍁', '❄️'];
 const TRIP_COLORS = ['#C05020', '#D48A17', '#1D9E75', '#2E7D82', '#3A5F8F', '#6B5490', '#B5647A', '#6E6A60'];
 // 版本號：跟 sw.js 的 CACHE_NAME 一起改，設定頁看得到，方便確認手機有沒有更新到
-const APP_VERSION = 'v28';
+const APP_VERSION = 'v29';
 
 /** 把使用者輸入的字變成安全的 HTML（避免店名裡的 < > 把版面弄壞） */
 const esc = s => String(s == null ? '' : s)
@@ -72,6 +72,8 @@ function linkLabel(u) {
   if (!s) return '';
   try {
     const host = new URL(s).hostname.replace(/^www\./, '');
+    if (/inline|eztable|tablecheck|opentable|funnow|ocard/.test(host)) return '訂位';
+    if (host.includes('accupass') || host.includes('kktix')) return '報名';
     if (host.includes('instagram')) return 'Instagram';
     if (host.includes('threads')) return 'Threads';
     if (host.includes('facebook') || host === 'fb.com') return 'Facebook';
@@ -256,11 +258,23 @@ function renderPlan() {
   initDrag($('#stopList'), day.id);
 }
 
-function renderStop(stop, color) {
-  const addr = shortAddress(stop);
-  const mapUrl = stop.mapQuery
+/** 這一筆的 Google 地圖網址（行程頁和口袋清單共用） */
+function stopMapUrl(stop) {
+  return stop.mapQuery
     ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(stop.mapQuery)}`
     : '';
+}
+
+/* 備註裡常常寫著「訂位｜02-2732-5578」，抓出來就能直接撥。
+   電話的樣子沿用 parser.js 的 RE_PHONE，兩邊認的格式才會一致。 */
+function stopPhone(stop) {
+  const m = String(stop.note || '').match(RE_PHONE);
+  return m ? m[0] : '';
+}
+
+function renderStop(stop, color) {
+  const addr = shortAddress(stop);
+  const mapUrl = stopMapUrl(stop);
   return `
     <li class="stop ${stop.alt ? 'alt-stop' : ''} ${stop.done ? 'stop-done' : ''}" data-stop="${stop.id}" style="--c:${color}">
       <div class="stop-grip" title="按住拖曳可以調整順序">⠿</div>
@@ -842,11 +856,13 @@ function renderFind() {
   const groups = {};
   rows.forEach(r => { (groups[r.region] = groups[r.region] || []).push(r); });
 
-  box.innerHTML = Object.keys(groups).map(region => `
+  box.innerHTML = (f.region !== '全部' ? findMapBar(rows) : '') +
+    Object.keys(groups).map(region => `
     <section class="find-group">
       <h3 class="find-region">${esc(region)}<span>${groups[region].length}</span></h3>
       ${groups[region].map(r => `
         <div class="find-item">
+          <div class="fi-row">
           <button class="fi-main" data-jump="${r.trip.id}|${r.day.id}|${r.stop.id}">
             <span class="fi-name">${TYPE_ICONS[r.stop.type] || '📍'} ${esc(r.stop.name)}
               ${r.stop.done ? '<span class="pill pill-booked">已完成</span>' : ''}
@@ -858,6 +874,8 @@ function renderFind() {
           </button>
           <button class="fi-add" data-pocket="${r.trip.id}|${r.day.id}|${r.stop.id}"
                   title="排進另一趟旅程">＋</button>
+          </div>
+          ${findActions(r)}
         </div>`).join('')}
     </section>`).join('') +
     (f.mode === 'pocket' ? `
@@ -917,6 +935,37 @@ function openPocketAdd() {
       toast(stops.length > 1 ? `已存 ${stops.length} 家` : `已存「${stops[0].name}」`);
     };
   });
+}
+
+/**
+ * 口袋清單那一列底下的動作。
+ * 存在這裡的店不一定會排進某一趟旅程 —— 常常是人已經在那個城市、
+ * 臨時決定要去。所以「導航、訂位、打電話、去過了」要在這一頁就做得完，
+ * 不用先建一趟旅程。
+ */
+function findActions(r) {
+  const s = r.stop;
+  const map = stopMapUrl(s);
+  const link = safeUrl(s.link);
+  const phone = stopPhone(s);
+  const acts = [];
+  if (map) acts.push(`<a class="fi-act" href="${map}" target="_blank" rel="noopener">🗺 導航</a>`);
+  if (link) acts.push(`<a class="fi-act go" href="${esc(link)}" target="_blank" rel="noopener">🔗 ${esc(linkLabel(s.link))}</a>`);
+  if (phone) acts.push(`<a class="fi-act" href="tel:${esc(phone.replace(/[^\d+]/g, ''))}">📞 ${esc(phone)}</a>`);
+  acts.push(`<button type="button" class="fi-act"
+      data-fdone="${r.trip.id}|${r.day.id}|${s.id}">✓ 去過了</button>`);
+  return `<div class="fi-acts">${acts.join('')}</div>`;
+}
+
+/** 篩了某個地區時，可以一次在地圖上看這幾家 */
+function findMapBar(rows) {
+  const pts = rows.map(r => r.stop.mapQuery).filter(Boolean).slice(0, ROUTE_MAX);
+  if (pts.length < 2) return '';
+  const url = buildRouteUrl(pts);
+  if (!url) return '';
+  return `<div class="find-maplink">
+    <a href="${url}" target="_blank" rel="noopener">🗺 在地圖上一次看這 ${pts.length} 家</a>
+  </div>`;
 }
 
 /** 剛存進來的捲到看得見的地方，閃一下 —— 存完要看得到東西才安心 */
@@ -2065,6 +2114,15 @@ $('#findRegions').addEventListener('click', e => {
   renderFind();
 });
 $('#findList').addEventListener('click', e => {
+  const fdone = e.target.closest('[data-fdone]');
+  if (fdone) {
+    const [tid, did, sid] = fdone.getAttribute('data-fdone').split('|');
+    const on = toggleDone(tid, did, sid);
+    renderFind();
+    if (view.tripId === tid) renderPlan();
+    toast(on ? '標記成去過了，從清單收起來' : '取消完成');
+    return;
+  }
   const jump = e.target.closest('[data-jump]');
   if (jump) { jumpToStop(...jump.getAttribute('data-jump').split('|')); return; }
   const add = e.target.closest('[data-pocket]');
