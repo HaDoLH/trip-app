@@ -149,6 +149,26 @@ function migrateOldData(oldDays) {
 }
 
 /** App 啟動時呼叫一次 */
+/**
+ * v27 的口袋收藏用了 Firestore 不收的 id，這裡幫已經存過東西的人改名。
+ * 兩邊都有的話就合併，不會弄丟任何一筆。
+ */
+function migratePocketId() {
+  const old = DB.trips.find(t => t.id === POCKET_OLD_ID);
+  if (!old) return false;
+  const cur = DB.trips.find(t => t.id === POCKET_TRIP_ID);
+  const oldStops = old.days.reduce((all, d) => all.concat(d.stops), []);
+  if (cur) {
+    cur.days[0].stops = oldStops.concat(cur.days[0].stops);
+    DB.trips = DB.trips.filter(t => t !== old);
+  } else {
+    old.id = POCKET_TRIP_ID;
+    old.days = [{ id: POCKET_DAY_ID, date: '', title: '', stops: oldStops }];
+  }
+  if (DB.activeTripId === POCKET_OLD_ID) DB.activeTripId = null;
+  return true;
+}
+
 function loadDB() {
   // 1. 先找新版資料
   const raw = safeStorage.get(STORE_KEY);
@@ -158,6 +178,7 @@ function loadDB() {
       if (parsed && Array.isArray(parsed.trips)) {
         DB = parsed;
         if (!DB.trips.some(t => t.id === DB.activeTripId)) DB.activeTripId = null;
+        if (migratePocketId()) saveDB();
         return DB;
       }
     } catch (e) { console.warn('新版資料讀取失敗，改用預設資料', e); }
@@ -458,8 +479,11 @@ function allStops() {
    看到想去的店、但還不知道哪時候會去 —— 先存進這裡。
    它骨子裡是一趟「不會出現在旅程列表上」的旅程，
    這樣文字解析、地址、照片、同步、排進旅程…全部沿用現成的，不用另寫一套。 */
-const POCKET_TRIP_ID = '__pocket__';
-const POCKET_DAY_ID = '__pocket__-d';
+/* id 不能寫成 __pocket__ ——
+   Firestore 把前後都是雙底線的名字當保留字，存不上去（會整個同步卡住）。 */
+const POCKET_TRIP_ID = 'pocket-saved';
+const POCKET_DAY_ID = 'pocket-saved-day';
+const POCKET_OLD_ID = '__pocket__';
 
 const isPocketTrip = t => !!t && t.id === POCKET_TRIP_ID;
 

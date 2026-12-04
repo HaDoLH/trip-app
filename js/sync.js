@@ -188,6 +188,7 @@ async function syncPush() {
   const { fs, col } = sync.api;
   const alive = new Set();
 
+  let failed = 0;
   for (const trip of DB.trips) {
     alive.add(trip.id);
     const json = JSON.stringify(trip);
@@ -196,12 +197,18 @@ async function syncPush() {
     try {
       await fs.setDoc(fs.doc(col, trip.id), { data: json, updatedAt: Date.now() });
     } catch (e) {
-      delete sync.lastSent[trip.id];                  // 送失敗，下次再試
-      sync.state = 'error';
-      sync.message = '存到雲端失敗，資料還在這台。檢查網路或 Firestore 規則。';
-      syncEmit();
-      return;
+      /* 一趟送失敗就整批停住的話，一筆壞資料會讓其他旅程全部不同步，
+         而且畫面上看不出來。改成跳過這一趟、其他照送。 */
+      delete sync.lastSent[trip.id];                  // 下次再試
+      failed++;
+      console.warn('這趟存不上雲端：' + trip.id, e);
     }
+  }
+  if (failed) {
+    sync.state = 'error';
+    sync.message = `有 ${failed} 趟存不上雲端，資料還在這台。檢查網路或 Firestore 規則。`;
+    syncEmit();
+    return;                                           // 有失敗就先不要刪遠端的東西
   }
 
   // 本機刪掉的，雲端也要刪。但一定要等第一次收完雲端資料之後才敢做，

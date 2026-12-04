@@ -614,6 +614,11 @@ button.tag-chip{cursor:pointer}
 button.tag-chip:hover{color:var(--accent); border-color:var(--accent)}
 button.tag-chip[aria-pressed="true"]{background:var(--accent); color:var(--accent-ink); border-color:var(--accent)}
 .fi-tags{display:flex; gap:5px; flex-wrap:wrap; margin-top:2px}
+.find-item.flash{animation:fiFlash 2s ease-out}
+@keyframes fiFlash{
+  0%,55%{background:var(--accent-soft)}
+  100%{background:var(--surface)}
+}
 
 .fi-add{
   flex:0 0 auto; border:none; background:transparent; color:var(--ink-3);

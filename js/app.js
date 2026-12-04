@@ -21,7 +21,7 @@ const TIME_QUICK = ['待定', '上午', '中午', '下午', '傍晚', '晚上'];
 const TRIP_EMOJIS = ['✈️', '🏮', '🗼', '🏝', '⛰', '🍜', '🎡', '🚅', '🌸', '🏖', '🗿', '🏛', '🚗', '🎪', '🍁', '❄️'];
 const TRIP_COLORS = ['#C05020', '#D48A17', '#1D9E75', '#2E7D82', '#3A5F8F', '#6B5490', '#B5647A', '#6E6A60'];
 // 版本號：跟 sw.js 的 CACHE_NAME 一起改，設定頁看得到，方便確認手機有沒有更新到
-const APP_VERSION = 'v27';
+const APP_VERSION = 'v28';
 
 /** 把使用者輸入的字變成安全的 HTML（避免店名裡的 < > 把版面弄壞） */
 const esc = s => String(s == null ? '' : s)
@@ -900,18 +900,36 @@ function openPocketAdd() {
         toast('這段看不出來有店名，試著把店名和地址一起貼');
         return;
       }
-      stops.forEach(item => pocketSave({
+      const saved = stops.map(item => pocketSave({
         name: item.name, note: item.note, type: item.type,
         mapQuery: item.mapQuery, link: item.link || '', tags
       }));
       closeSheet();
-      view.find = Object.assign({}, view.find, { mode: 'pocket', q: '' });
+      /* 篩選一定要歸零 —— 之前只清了搜尋字，地區還停在上次點的那一個，
+         存了台北的店卻還篩在台南，就會以為「明明顯示成功卻沒出現」。 */
+      view.find = Object.assign({}, view.find,
+        { mode: 'pocket', q: '', region: '全部' });
       const input = $('#findInput');
       if (input) input.value = '';
       paintFindMode();
       renderFind();
+      flashFindRows(saved.map(s => s.id));
       toast(stops.length > 1 ? `已存 ${stops.length} 家` : `已存「${stops[0].name}」`);
     };
+  });
+}
+
+/** 剛存進來的捲到看得見的地方，閃一下 —— 存完要看得到東西才安心 */
+function flashFindRows(ids) {
+  requestAnimationFrame(() => {
+    const first = document.querySelector(`[data-jump$="|${ids[0]}"]`);
+    if (first) first.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    ids.forEach(id => {
+      const el = document.querySelector(`[data-jump$="|${id}"]`);
+      if (!el) return;
+      el.closest('.find-item').classList.add('flash');
+      setTimeout(() => el.closest('.find-item').classList.remove('flash'), 2000);
+    });
   });
 }
 
